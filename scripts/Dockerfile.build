@@ -1,0 +1,21 @@
+FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS builder
+ARG TARGETARCH
+ENV DEBIAN_FRONTEND=noninteractive GOTOOLCHAIN=local GOPROXY=off
+RUN apt-get update && apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-posix libwebkit2gtk-4.1-dev libgtk-3-dev xvfb xauth
+WORKDIR /app
+COPY go.mod go.sum ./
+COPY .build/vendor vendor
+RUN cp vendor/github.com/mattn/go-sqlite3/sqlite3-binding.h vendor/github.com/asg017/sqlite-vec-go-bindings/cgo/sqlite3.h
+COPY internal internal
+COPY cmd cmd
+COPY web web
+RUN --mount=type=cache,target=/root/.cache/go-build go test -tags sqlite_fts5 ./... && \
+    go build -tags sqlite_fts5 -trimpath -ldflags="-s -w" -o /out/linux/learnmind-server ./cmd/server && \
+    go build -tags "production desktop webkit2_41 sqlite_fts5" -trimpath -ldflags="-s -w" -o /out/linux/LearnMind ./cmd/desktop && \
+    CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=x86_64-w64-mingw32-gcc-posix go build -tags sqlite_fts5 -trimpath -ldflags="-s -w" -o /out/windows/learnmind-server.exe ./cmd/server && \
+    CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=x86_64-w64-mingw32-gcc-posix go build -tags "desktop production sqlite_fts5" -trimpath -ldflags="-s -w -H windowsgui" -o /out/windows/LearnMind.exe ./cmd/desktop
+RUN --mount=type=cache,target=/root/.cache/go-build go build -tags "production desktop desktopcheck webkit2_41 sqlite_fts5" -o /tmp/desktopcheck ./cmd/desktop
+RUN WEBKIT_DISABLE_DMABUF_RENDERER=1 timeout 42s xvfb-run -a /tmp/desktopcheck
+FROM scratch
+COPY --from=builder /out/ /
+

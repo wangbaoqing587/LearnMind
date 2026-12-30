@@ -1,0 +1,10 @@
+{
+ "$schema":"https://wails.io/schemas/config.v2.json",
+ "name":"LearnMind",
+ "outputfilename":"LearnMind",
+ "frontend:dir":"../../frontend",
+ "wailsjsdir":"../../frontend/src",
+ "build:tags":"sqlite_fts5",
+ "author":{"name":"LearnMind"},
+ "info":{"productName":"LearnMind","companyName":"LearnMind","productVersion":"1.0.0"}
+}

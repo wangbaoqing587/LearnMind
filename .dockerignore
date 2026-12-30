@@ -1,0 +1,11 @@
+*
+!cmd/
+cmd/desktop/build/
+!internal/
+!go.mod
+!go.sum
+!web/
+!.build/vendor/
+
+web/assets/
+web/index.html
