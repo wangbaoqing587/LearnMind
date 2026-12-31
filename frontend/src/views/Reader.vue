@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { promptText, confirmAction } from '../utils/confirmation'
-import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
-import { ChevronLeftIcon, ChevronRightIcon, ChatIcon, EditIcon, HighlightIcon } from '../icons'
+import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
+import { ChevronUpIcon, ChevronLeftIcon, ChevronRightIcon, ChatIcon, EditIcon, HighlightIcon } from '../icons'
 import { api } from '../api/client'
 import PassageText from '../components/PassageText.vue'
+import PaneDivider from '../components/PaneDivider.vue'
 import ReaderToolbar from '../components/ReaderToolbar.vue'
 import Assistant from '../components/Assistant.vue'
 import { useWorkspace, labels } from '../workspace'
-import type { Passage, Task } from '../api/types'
+import type { Citation, Passage, Task } from '../api/types'
 const s = useWorkspace(),
   t = computed(() => s.activeTask!),
   c = computed(() => s.course(t.value.CourseID)),
@@ -38,10 +39,10 @@ const marks = computed(() => {
   return s.w!.Marks.filter((m) => ids.has(m.TaskID))
 })
 const highlights = computed(() => marks.value.filter((m) => m.Kind === '高亮'))
-const listKind = ref<'书签' | '笔记'>('书签')
+const listKind = ref<'高亮' | '书签' | '笔记'>('书签')
 const markList = ref<HTMLDialogElement>()
 const records = computed(() => marks.value.filter((m) => m.Kind === listKind.value))
-async function viewMarks(kind: '书签' | '笔记') {
+async function viewMarks(kind: '高亮' | '书签' | '笔记') {
   listKind.value = kind
   await nextTick()
   markList.value?.showModal()
@@ -53,13 +54,120 @@ function locate(n: number) {
 const concepts = computed(() => ch.value.Concepts.filter((k) => t.value.Concepts.includes(k.ID)))
 const left = ref(window.innerWidth > 850),
   right = ref(window.innerWidth > 850),
-  size = ref(18),
+  size = ref(16),
   lines = ref<Passage[]>([]),
   position = ref(t.value.Position),
   assistant = ref<InstanceType<typeof Assistant>>(),
   attachment = ref<Excerpt>(),
   box = ref<HTMLElement>(),
   dirty = ref(false)
+const settingsKey = 'reader-settings-' + s.w!.UserID
+const prefs = ref({ spacing: 1, width: 1, theme: 0, numbers: true })
+try {
+  const prev = JSON.parse(localStorage.getItem(settingsKey) || 'null')
+  if (prev) {
+    for (const field of ['spacing', 'width', 'theme'] as const) {
+      if (Number.isInteger(prev[field]) && prev[field] >= 0 && prev[field] <= (field === 'theme' ? 3 : 2))
+        prefs.value[field] = prev[field]
+    }
+    prefs.value.numbers = prev.numbers !== false
+    if (Number.isInteger(prev.size) && prev.size >= 10 && prev.size <= 30) size.value = prev.size
+  }
+} catch {
+  /* Invalid preferences fall back to defaults. */
+}
+watch(
+  [prefs, size],
+  () => localStorage.setItem(settingsKey, JSON.stringify({ ...prefs.value, size: size.value })),
+  { deep: true },
+)
+const progress = ref(0)
+const courseProgress = computed(() => {
+  const total = chapters.value.reduce((n, ch) => n + ch.tasks.length, 0)
+  return total ? Math.round((100 * chapters.value.reduce((n, ch) => n + ch.completed, 0)) / total) : 0
+})
+function updateProgress() {
+  const el = box.value
+  if (!el) return
+  const travel = el.scrollHeight - el.clientHeight
+  progress.value = travel > 0 ? Math.min(100, Math.max(0, Math.round((el.scrollTop / travel) * 100))) : 100
+}
+const observer = new ResizeObserver(updateProgress)
+watch([prefs, size], () => nextTick(updateProgress), { deep: true })
+onMounted(() => {
+  if (box.value) observer.observe(box.value)
+})
+onUnmounted(() => observer.disconnect())
+function toTop() {
+  box.value?.scrollTo({ top: 0 })
+  position.value = ch.value.Start
+  dirty.value = true
+}
+function shortcut(e: KeyboardEvent) {
+  if (
+    e.defaultPrevented ||
+    e.repeat ||
+    e.isComposing ||
+    document.querySelector('dialog[open],.reader-panel') ||
+    (e.target as HTMLElement).closest('input,textarea,select,[contenteditable=true]')
+  )
+    return
+  if (e.key === 'Escape' && !left.value && !right.value && !e.ctrlKey && !e.metaKey) {
+    left.value = true
+    right.value = window.innerWidth > 850
+    return
+  }
+  if (!e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return
+  if (e.code === 'KeyF') left.value = right.value = !left.value && !right.value
+  else if (e.code === 'KeyD') left.value = !left.value
+  else if (e.code === 'KeyA') right.value = !right.value
+  else return
+  e.preventDefault()
+}
+onMounted(() => window.addEventListener('keydown', shortcut))
+onUnmounted(() => window.removeEventListener('keydown', shortcut))
+const viewport = ref(window.innerWidth)
+const outline = ref<HTMLElement>()
+const storageKey = 'reader-layout-' + s.w!.UserID
+const saved = localStorage.getItem(storageKey)?.split(',').map(Number)
+const leftSize = ref(saved?.[0] || Math.round(viewport.value * 0.2))
+const rightSize = ref(saved?.[1] || Math.round(viewport.value * 0.27))
+const leftMax = computed(() =>
+  Math.max(
+    180,
+    Math.min(
+      440,
+      viewport.value -
+        366 -
+        (right.value ? Math.max(270, Math.min(rightSize.value, viewport.value - 546)) : 0),
+    ),
+  ),
+)
+const leftWidth = computed(() => Math.min(leftMax.value, Math.max(180, leftSize.value)))
+const rightMax = computed(() =>
+  Math.max(270, Math.min(580, viewport.value - 366 - (left.value ? leftWidth.value : 0))),
+)
+const rightWidth = computed(() => Math.min(rightMax.value, Math.max(270, rightSize.value)))
+watch([leftSize, rightSize], () =>
+  localStorage.setItem(storageKey, [leftSize.value, rightSize.value].join(',')),
+)
+function resizeReader() {
+  viewport.value = window.innerWidth
+  dismissSelection()
+}
+function showCurrent() {
+  outline.value?.querySelector('.active')?.scrollIntoView({ block: 'nearest' })
+}
+watch(left, () => nextTick(showCurrent))
+function locateSource(r: Citation) {
+  if (r.DocumentID === c.value.DocumentID && lines.value.some((l) => l.Number === r.Number)) {
+    if (viewport.value <= 850) right.value = false
+    jump(r.Number)
+    box.value
+      ?.querySelector('[data-n="' + r.Number + '"]')
+      ?.animate([{ backgroundColor: 'var(--wash)' }, { backgroundColor: 'transparent' }], 1500)
+  } else s.cite(r.DocumentID, r.Number)
+}
 let timer: number,
   seconds = 0
 function jump(n: number) {
@@ -68,6 +176,7 @@ function jump(n: number) {
   box.value?.querySelector('[data-n="' + n + '"]')?.scrollIntoView({ block: 'center' })
 }
 function visible() {
+  updateProgress()
   dismissSelection()
   const top = box.value!.getBoundingClientRect().top
   const line = Array.from(box.value!.querySelectorAll<HTMLElement>('[data-n]')).find(
@@ -201,7 +310,9 @@ onMounted(async () => {
       (l) => l.Number >= ch.value.Start && l.Number <= ch.value.End,
     )
     await nextTick()
+    showCurrent()
     jump(position.value)
+    updateProgress()
   } catch (e) {
     s.error(e)
   }
@@ -214,14 +325,14 @@ onMounted(() => {
   document.addEventListener('pointerdown', outsideSelection)
   document.addEventListener('selectionchange', updateSelection)
   document.addEventListener('keydown', selectionKey)
-  window.addEventListener('resize', dismissSelection)
+  window.addEventListener('resize', resizeReader)
 })
 onUnmounted(() => {
   clearInterval(timer)
   document.removeEventListener('pointerdown', outsideSelection)
   document.removeEventListener('selectionchange', updateSelection)
   document.removeEventListener('keydown', selectionKey)
-  window.removeEventListener('resize', dismissSelection)
+  window.removeEventListener('resize', resizeReader)
   window.removeEventListener('pagehide', flush)
 })
 </script>
@@ -231,6 +342,8 @@ onUnmounted(() => {
       v-model:left="left"
       v-model:right="right"
       v-model:size="size"
+      v-model:prefs="prefs"
+      @top="toTop"
       :chapter="ch.Title"
       :status="labels[currentChapter.status]"
       @home="move()"
@@ -253,9 +366,19 @@ onUnmounted(() => {
         <button class="link danger" @click="s.run(() => s.update('marks/remove', { ID: m.ID }))">删除</button>
       </div>
     </dialog>
+    <div class="chapter-track"><div :style="{ width: progress + '%' }" /></div>
     <div class="desk">
-      <aside v-if="left">
+      <aside
+        v-if="left"
+        ref="outline"
+        class="outline"
+        :style="{ width: viewport > 850 ? leftWidth + 'px' : undefined }"
+      >
         <h3>{{ c.Title }}</h3>
+        <div class="course-meter">
+          <small>计划任务完成率 {{ courseProgress }}%</small
+          ><progress aria-label="计划任务完成率" max="100" :value="courseProgress" />
+        </div>
         <button
           class="hit"
           v-for="(item, index) in chapters"
@@ -269,18 +392,27 @@ onUnmounted(() => {
           }}<small
             >{{ labels[item.status]
             }}<template v-if="item.tasks.length > 1">
-              · 已完成 {{ item.completed }}/{{ item.tasks.length }}</template
+              <span>已完成 {{ item.completed }}/{{ item.tasks.length }}</span></template
             ></small
           >
         </button>
-        <h3 v-if="highlights.length">高亮</h3>
-        <div v-for="m in highlights" :key="m.ID">
-          <button class="hit" @click="jump(m.Position)">
-            {{ m.Kind }} ¶{{ m.Position }} {{ m.Note || m.Quote }}</button
-          ><button class="link" @click="s.run(() => s.update('marks/remove', { ID: m.ID }))">删除</button>
-        </div>
       </aside>
-      <div class="reading">
+      <PaneDivider
+        v-if="left"
+        side="left"
+        :min="180"
+        :max="leftMax"
+        :model-value="leftWidth"
+        @update:model-value="leftSize = $event"
+      />
+      <div
+        class="reading"
+        :data-theme="prefs.theme"
+        :style="{
+          '--leading': [1.55, 1.8, 2.05][prefs.spacing],
+          '--measure': [560, 760, 940][prefs.width] + 'px',
+        }"
+      >
         <div class="text" ref="box" tabindex="0" @scroll.passive="visible">
           <h1>{{ ch.Title }}</h1>
           <small>{{ ch.Summary }} · 本次任务预计 {{ t.Minutes }} 分钟</small>
@@ -305,9 +437,10 @@ onUnmounted(() => {
           <div
             v-for="l in lines"
             class="line"
+            :data-number="prefs.numbers"
             :data-n="l.Number"
             :class="{ heading: l.Text.startsWith('#') }"
-            :style="{ fontSize: size + 'px' }"
+            :style="{ fontSize: size + 'px', '--text-size': size + 'px' }"
             @click="
               () => {
                 position = l.Number
@@ -315,7 +448,7 @@ onUnmounted(() => {
               }
             "
           >
-            <small>¶{{ l.Number }}</small
+            <small v-if="prefs.numbers">¶{{ l.Number }}</small
             ><PassageText :text="l.Text" :quote="highlights.find((m) => m.Position === l.Number)?.Quote" />
           </div>
         </div>
@@ -331,6 +464,11 @@ onUnmounted(() => {
           <button @click="askAssistant"><ChatIcon />问助手</button>
         </div>
         <div class="reader-footer">
+          <small
+            class="read-percent"
+            :title="'预计剩余 ' + Math.ceil((ch.Minutes * (100 - progress)) / 100) + ' 分钟'"
+            >已读 {{ progress }}%</small
+          >
           <div class="row">
             <button @click="previousTask && move(previousTask)" :disabled="!previousTask">上一章</button
             ><button @click="nextTask && move(nextTask)" :disabled="!nextTask">
@@ -357,17 +495,169 @@ onUnmounted(() => {
               }}
             </button>
           </div>
+          <button class="plain to-top" title="返回顶部" aria-label="返回顶部" @click="toTop">
+            <ChevronUpIcon />
+          </button>
         </div>
       </div>
-      <aside class="help" v-if="right">
+      <PaneDivider
+        v-if="right"
+        side="right"
+        :min="270"
+        :max="rightMax"
+        :model-value="rightWidth"
+        @update:model-value="rightSize = $event"
+      />
+      <aside class="help" v-if="right" :style="{ width: viewport > 850 ? rightWidth + 'px' : undefined }">
         <Assistant
           :task="t"
           ref="assistant"
           :position="attachment?.position"
           :selection="attachment?.quote"
           @clear="attachment = undefined"
+          @locate="locateSource"
         />
       </aside>
     </div>
   </div>
 </template>
+
+<style scoped>
+.desk aside {
+  border: 0;
+}
+.desk .outline {
+  padding: 12px;
+  background: var(--lm-canvas);
+}
+.outline h3 {
+  padding-inline: 9px;
+}
+.outline .hit {
+  margin: 3px 0;
+  padding: 10px 12px;
+  font-weight: 450;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.outline .hit.active {
+  background: var(--wash);
+  box-shadow: inset 3px 0 var(--brand);
+  color: var(--brand);
+  font-weight: 600;
+}
+.outline .hit:hover {
+  background: var(--lm-hover);
+}
+.outline .hit small {
+  display: flex;
+  justify-content: space-between;
+  font-weight: 400;
+  font-size: 12px;
+}
+.text .line {
+  position: relative;
+  padding-inline: 36px 0;
+}
+.line small {
+  position: absolute;
+  left: 0;
+
+  width: 28px;
+  text-align: right;
+  top: auto;
+  line-height: calc(var(--leading) * var(--text-size));
+  font-variant-numeric: tabular-nums;
+  opacity: 0.7;
+}
+.line:hover small {
+  opacity: 1;
+  color: var(--brand);
+}
+</style>
+
+<style scoped>
+.chapter-track {
+  height: 3px;
+  flex: none;
+  background: var(--line);
+}
+.chapter-track div {
+  height: 100%;
+  background: var(--brand);
+}
+.course-meter {
+  margin: 0 10px 12px;
+}
+.course-meter progress {
+  width: 100%;
+  height: 6px;
+  display: block;
+  margin-top: 6px;
+  accent-color: var(--brand);
+}
+.reading {
+  container-type: inline-size;
+}
+.text > * {
+  max-width: var(--measure);
+}
+.text .line {
+  line-height: var(--leading);
+}
+.text .line[data-number='false'] {
+  padding-left: 0;
+}
+.reading[data-theme='1'] .text {
+  background: #f6f2e4;
+  --ink: #342f24;
+}
+.reading[data-theme='2'] .text {
+  background: #eef1f5;
+}
+.reading[data-theme='3'] .text {
+  color-scheme: dark;
+  background: #1c2130;
+  --ink: #e1e5f2;
+  --muted: #acb6d0;
+  color: var(--ink);
+}
+.reading[data-theme='3'] .text :deep(mark) {
+  background: #796021;
+  color: white;
+}
+.reading[data-theme='3'] .text .badge {
+  background: #343656;
+  color: #dedfff;
+}
+.reader-footer .read-percent {
+  margin-right: auto;
+  padding-left: 10px;
+  white-space: nowrap;
+}
+.reader-footer .to-top {
+  margin-left: auto;
+}
+@container (max-width:510px) {
+  .reader-footer {
+    gap: 4px;
+  }
+  .reader-footer .row {
+    gap: 2px;
+    padding-left: 0;
+  }
+  .reader-footer button {
+    padding-inline: 6px;
+  }
+  .reader-footer .read-percent {
+    padding-left: 0;
+  }
+}
+@container (max-width:415px) {
+  .reader-footer .read-percent,
+  .reader-footer .to-top {
+    display: none;
+  }
+}
+</style>

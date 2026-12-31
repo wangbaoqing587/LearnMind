@@ -1,5 +1,6 @@
 // Keep UI roles stable when choosing new glyphs.
 export {
+  Copy as CopyIcon,
   Plus as AddIcon,
   ArrowUpRight as ArrowRightUpIcon,
   Paperclip as AttachIcon,

@@ -129,6 +129,7 @@ type Conversation struct {
 	ThreadID, Topic                   string
 	Scope, Question, Answer, Feedback string
 	Favorite, Interrupted             bool
+	InterruptionReason                string
 	Sources                           []Reference `gorm:"serializer:json"`
 }
 type Question struct {

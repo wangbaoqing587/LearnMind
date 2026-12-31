@@ -191,6 +191,7 @@ export interface Message extends Entity {
   Feedback: string
   Favorite: boolean
   Interrupted: boolean
+  InterruptionReason?: string
   Sources: Citation[]
 }
 export interface Question {

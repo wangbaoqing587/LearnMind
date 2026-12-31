@@ -55,19 +55,21 @@ async function change(job: Generation, Action: string) {
           <RefreshIcon aria-hidden="true" />
         </button>
       </div>
-      <button v-if="dialogJob && job.Status === 'succeeded'" class="primary" @click="open(job)">
-        打开结果
-      </button>
-      <button v-else-if="['running', 'queued'].includes(job.Status)" @click="change(job, 'cancel')">
-        取消生成
-      </button>
-      <button
-        v-if="['succeeded', 'failed', 'canceled'].includes(job.Status)"
-        class="delete"
-        @click="change(job, 'delete')"
-      >
-        删除记录
-      </button>
+      <div class="job-actions">
+        <button v-if="dialogJob && job.Status === 'succeeded'" class="primary" @click="open(job)">
+          打开结果
+        </button>
+        <button v-else-if="['running', 'queued'].includes(job.Status)" @click="change(job, 'cancel')">
+          取消生成
+        </button>
+        <button
+          v-if="['succeeded', 'failed', 'canceled'].includes(job.Status)"
+          class="delete"
+          @click="change(job, 'delete')"
+        >
+          删除记录
+        </button>
+      </div>
     </div>
     <small>{{ s.documentByID(job.ScopeID)?.Name }} · {{ formatTime(job.CreatedAt) }}</small>
     <progress v-if="['running', 'queued'].includes(job.Status)" aria-label="生成中" />
@@ -79,6 +81,20 @@ async function change(job: Generation, Action: string) {
 .job {
   border-top: 1px solid var(--line);
   padding: 16px 0;
+}
+.job-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+.reader-jobs .job-actions button {
+  min-height: 32px;
+  padding: 5px 10px;
+  font-size: 13px;
+}
+.reader-jobs .job > small,
+.reader-jobs .job > p[role='alert'] {
+  font-size: 13px;
 }
 .job-title {
   gap: 4px;

@@ -2,15 +2,27 @@
 import { useAssistantThreads } from './useAssistantThreads'
 import { HistoryIcon, AddIcon, ArrowRightUpIcon } from '../icons'
 import MaterialPicker from './MaterialPicker.vue'
-import { promptText } from '../utils/confirmation'
+import { promptText, confirmAction } from '../utils/confirmation'
 import { computed, onMounted, onUnmounted, ref, watch, nextTick } from 'vue'
 import { useWorkspace } from '../workspace'
 import { stream } from '../api/client'
 import type { Task, Message } from '../api/types'
 import { chatSubmitShortcut } from '../utils/chatSubmitShortcut'
-import { SendIcon, ChatIcon, CloseIcon, FileIcon, FolderIcon } from '../icons'
+import {
+  BookOpenIcon,
+  ChevronDownIcon,
+  CopyIcon,
+  StarIcon,
+  RefreshIcon,
+  DeleteIcon,
+  SendIcon,
+  ChatIcon,
+  CloseIcon,
+  FileIcon,
+  FolderIcon,
+} from '../icons'
 const props = defineProps<{ task?: Task; selection?: string; position?: number }>()
-const emit = defineEmits(['clear'])
+const emit = defineEmits(['clear', 'locate'])
 const s = useWorkspace(),
   w = computed(() => s.w!),
   scope = ref('')
@@ -132,6 +144,7 @@ function closeHistory() {
 }
 async function appendMessage(text: string) {
   category.value = -1
+  shortcutsOpen.value = false
   if (draft.value && !draft.value.endsWith('\n')) draft.value += '\n'
   draft.value += text
   await nextTick()
@@ -143,6 +156,10 @@ async function appendMessage(text: string) {
 }
 function focusQuestion() {
   nextTick(() => input.value?.focus())
+}
+function clearQuote() {
+  emit('clear')
+  focusQuestion()
 }
 defineExpose({ focusQuestion })
 function scroll() {
@@ -156,12 +173,39 @@ watch(scope, () => {
   scroll()
 })
 onUnmounted(() => controller?.abort())
-async function ask() {
-  if (pending.value || !draft.value.trim()) return
-  const ThreadID = start()
+const shortcutsOpen = ref(false)
+function quickKeys(e: KeyboardEvent) {
+  if (!['ArrowDown', 'ArrowUp'].includes(e.key)) return
+  const buttons = Array.from((e.currentTarget as HTMLElement).querySelectorAll('button'))
+  if (!buttons.length) return
+  e.preventDefault()
+  const i = buttons.findIndex((b) => b === document.activeElement)
+  buttons[(i + (e.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length].focus()
+}
+watch(draft, async () => {
+  await nextTick()
+  const el = input.value
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = el.scrollHeight + 'px'
+})
+async function ask(previous?: Message) {
+  if (pending.value || !(previous?.Question ?? draft.value).trim()) return
+  const [library, doc, taskID, quoted] = previous?.Scope.split('/') ?? []
+  const reference = quoted ? previous?.Sources?.[0] : undefined
+  if (quoted && !reference) return s.notify('原引用已失效，请重新选取文字', true)
+  const original = taskID
+    ? { TaskID: taskID }
+    : library
+      ? { LibraryID: library }
+      : doc?.includes(',')
+        ? { DocumentIDs: doc.split(',') }
+        : { DocumentID: doc }
+  const ThreadID = previous ? previous.ThreadID : start()
+  shortcutsOpen.value = false
   category.value = -1
-  question.value = draft.value
-  draft.value = ''
+  question.value = previous?.Question ?? draft.value
+  if (!previous) draft.value = ''
   answer.value = ''
   pending.value = true
   scroll()
@@ -169,11 +213,11 @@ async function ask() {
   try {
     await stream(
       {
-        ...context.value,
+        ...(previous ? original : context.value),
         ThreadID,
         Text: question.value,
-        Selection: props.selection,
-        Position: props.position,
+        Selection: previous ? reference?.Excerpt : props.selection,
+        Position: previous ? reference?.Number : props.position,
       },
       controller.signal,
       (chunk) => {
@@ -181,11 +225,11 @@ async function ask() {
         scroll()
       },
     )
-    emit('clear')
+    if (!previous) emit('clear')
   } catch (e) {
     if (!controller.signal.aborted) {
       s.error(e)
-      draft.value = question.value
+      if (!previous && !draft.value) draft.value = question.value
     }
   } finally {
     await s.load().catch(s.error)
@@ -199,7 +243,16 @@ function keypress(e: KeyboardEvent) {
     ask()
   }
 }
+async function copyAnswer(m: Message) {
+  try {
+    await navigator.clipboard.writeText(m.Answer)
+    s.notify('已复制回答')
+  } catch {
+    s.notify('无法访问剪贴板，请选中文字复制', true)
+  }
+}
 async function action(m: Message, field: string) {
+  if (field === 'Delete' && !(await confirmAction('删除这条提问和回答？'))) return
   let feedback = m.Feedback
   if (field === 'Feedback') {
     feedback = (await promptText('请描述回答或引用中的问题')) || ''
@@ -263,37 +316,70 @@ async function action(m: Message, field: string) {
       <article v-for="m in messages" :key="m.ID">
         <b>{{ m.Question }}</b>
         <div class="byline"><ChatIcon />LearnMind</div>
-        <p>{{ m.Answer }}</p>
-        <small v-if="m.Interrupted">回答中断</small>
-        <button
-          v-for="(r, i) in m.Sources"
-          class="hit"
-          :title="r.Excerpt"
-          @click="s.cite(r.DocumentID, r.Number)"
-        >
-          [{{ i + 1 }}] {{ r.Name }} v{{ r.Version }} · {{ r.Page ? '第 ' + r.Page + ' 页' : '¶' + r.Number }}
-          {{ r.Heading }}<small>{{ r.Excerpt.slice(0, 72) }}</small>
-        </button>
-        <div class="row">
-          <button class="link" @click="action(m, 'Favorite')">
-            {{ m.Favorite ? '取消收藏' : '收藏' }}</button><button
-            class="link"
+        <div class="answer-bubble">
+          <p v-if="m.Answer">{{ m.Answer }}</p>
+          <small v-if="m.Interrupted">{{ m.InterruptionReason || '回答中断' }}</small>
+        </div>
+        <details class="references" v-if="m.Sources?.length">
+          <summary><BookOpenIcon />参考资料 · {{ m.Sources.length }} 条<ChevronDownIcon /></summary>
+          <button
+            v-for="(r, i) in m.Sources"
+            :key="i"
+            class="hit"
+            :title="r.Excerpt"
+            @click="task ? emit('locate', r) : s.cite(r.DocumentID, r.Number)"
+          >
+            <span>[{{ i + 1 }}] {{ r.Name }}</span>
+            <small>{{ r.Heading }} · {{ r.Page ? '第 ' + r.Page + ' 页' : '第 ' + r.Number + ' 段' }}</small>
+          </button>
+        </details>
+        <div class="row message-actions">
+          <button aria-label="复制回答" title="复制回答" :disabled="!m.Answer" @click="copyAnswer(m)">
+            <CopyIcon />
+          </button>
+          <button
+            :title="m.Favorite ? '取消收藏' : '收藏'"
+            :aria-label="m.Favorite ? '取消收藏' : '收藏'"
+            :aria-pressed="m.Favorite"
+            @click="action(m, 'Favorite')"
+          >
+            <StarIcon />
+          </button>
+          <button
+            :aria-label="m.Feedback ? '已反馈' : '反馈'"
+            :title="m.Feedback ? '已反馈' : '反馈'"
             @click="action(m, 'Feedback')"
           >
-            {{ m.Feedback ? '已反馈' : '反馈' }}</button
-          ><button class="link" @click="action(m, 'Delete')">删除对话</button>
+            <ChatIcon />
+          </button>
+          <button
+            aria-label="重新生成"
+            title="重新生成（可能产生模型费用）"
+            :disabled="pending"
+            @click="ask(m)"
+          >
+            <RefreshIcon />
+          </button>
+          <button class="delete-message" aria-label="删除对话" title="删除对话" @click="action(m, 'Delete')">
+            <DeleteIcon />
+          </button>
         </div>
       </article>
       <article v-if="pending">
         <b>{{ question }}</b>
         <div class="byline"><ChatIcon />LearnMind</div>
-        <p>{{ answer || '正在检索…' }}</p>
+        <div class="answer-bubble">
+          <p>{{ answer || '正在检索…' }}</p>
+        </div>
       </article>
     </div>
-    <button class="hit" v-if="selection" @click="emit('clear')">
-      取消选区 · {{ selection.slice(0, 40) }}
-    </button>
-    <div v-if="welcome" class="quick-messages" role="group" aria-label="快捷消息">
+    <div
+      v-if="welcome || shortcutsOpen"
+      @keydown="quickKeys"
+      class="quick-messages"
+      role="group"
+      aria-label="快捷消息"
+    >
       <button
         v-for="([label, text], i) in quickMessages"
         :aria-pressed="category === i"
@@ -304,6 +390,12 @@ async function action(m: Message, field: string) {
         @click="category = category === i ? -1 : i"
       >
         {{ label }}
+      </button>
+    </div>
+    <div v-if="selection" class="question-quote">
+      <blockquote :key="selection">{{ selection }}</blockquote>
+      <button type="button" aria-label="取消引用" title="取消引用" @click="clearQuote">
+        <CloseIcon aria-hidden="true" />
       </button>
     </div>
     <div class="page-compose">
@@ -325,17 +417,33 @@ async function action(m: Message, field: string) {
       <textarea ref="input" v-model="draft" placeholder="向学习助手提问…" @keydown="keypress"></textarea>
       <div class="spread">
         <div class="row">
+          <button
+            v-if="!welcome"
+            class="quick-toggle plain"
+            aria-label="快捷提问"
+            title="快捷提问"
+            :aria-expanded="shortcutsOpen"
+            @click="shortcutsOpen = !shortcutsOpen"
+          >
+            <ChatIcon />
+          </button>
           <MaterialPicker v-if="!task" :scope="scope" :disabled="pending" @choose="applyScope" /><small
             >Shift + Enter 换行</small
           >
         </div>
         <button v-if="pending" @click="controller?.abort()">停止生成</button
-        ><button v-else class="primary send-button" :disabled="!draft.trim()" @click="ask">
+        ><button v-else class="primary send-button" :disabled="!draft.trim()" @click="ask()">
           发送<SendIcon />
         </button>
       </div>
     </div>
-    <div v-if="welcome && category >= 0" class="suggestions" role="group" aria-label="快捷提示词">
+    <div
+      v-if="(welcome || shortcutsOpen) && category >= 0"
+      @keydown="quickKeys"
+      class="suggestions"
+      role="group"
+      aria-label="快捷提示词"
+    >
       <button
         v-for="example in [quickMessages[category][1], ...examples[category]]"
         :key="example"
@@ -380,10 +488,43 @@ async function action(m: Message, field: string) {
 .embedded .messages .row {
   flex-wrap: wrap;
 }
-.embedded > .hit {
-  max-height: 90px;
-  overflow: auto;
+.question-quote {
+  display: flex;
+  align-items: flex-start;
   flex: none;
+  gap: 8px;
+  margin-top: 10px;
+  background: var(--wash);
+  border-radius: 12px;
+  padding: 8px 6px 8px 12px;
+}
+.question-quote blockquote {
+  flex: 1;
+  min-width: 0;
+  margin: 3px 0;
+  font-size: 13px;
+  line-height: 20px;
+  max-height: 80px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.question-quote button {
+  flex: none;
+  width: 26px;
+  min-height: 26px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+.question-quote button:hover {
+  color: var(--brand);
+  background: var(--lm-surface);
+}
+.question-quote button svg {
+  width: 16px;
+  height: 16px;
 }
 .thread-bar {
   position: relative;
@@ -517,9 +658,24 @@ async function action(m: Message, field: string) {
 .assistant article {
   border: 0;
 }
-.assistant article > b {
+.assistant article > b,
+.answer-bubble {
   width: fit-content;
   max-width: 88%;
+}
+.answer-bubble {
+  border-radius: 3px 18px 18px 18px;
+  background: var(--wash);
+  padding: 10px 15px;
+  margin-bottom: 10px;
+}
+.answer-bubble p {
+  margin: 0;
+}
+.answer-bubble p + small {
+  margin-top: 6px;
+}
+.assistant article > b {
   margin-left: auto;
   border-radius: 18px 18px 3px 18px;
   background: #e8ebf3;
@@ -655,5 +811,85 @@ async function action(m: Message, field: string) {
 .quick-messages button:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
+}
+</style>
+
+<style scoped>
+.references summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+  cursor: pointer;
+  margin: 0;
+  padding: 6px 0;
+}
+.references summary::-webkit-details-marker {
+  display: none;
+}
+.references summary svg {
+  width: 16px;
+  height: 16px;
+}
+.references[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+.references .hit {
+  padding: 8px 10px;
+  border-color: var(--line);
+  font-size: 13px;
+  white-space: normal;
+}
+.references .hit :is(span, small) {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.message-actions button {
+  width: 30px;
+  min-height: 30px;
+  padding: 0;
+  color: var(--muted);
+  border: 0;
+  background: transparent;
+}
+.message-actions button:hover,
+.message-actions button[aria-pressed='true'] {
+  color: var(--brand);
+  background: var(--wash);
+}
+.message-actions button[aria-pressed='true'] svg {
+  fill: currentColor;
+}
+.message-actions button svg {
+  width: 14px;
+  height: 14px;
+}
+.message-actions .delete-message:hover {
+  color: var(--error);
+}
+</style>
+
+<style scoped>
+.embedded:not(.welcome) .page-compose small {
+  display: none;
+}
+.assistant:not(.welcome) .suggestions {
+  max-height: 18vh;
+  overflow: auto;
+  flex: none;
+  margin: 8px auto;
+  padding: 2px;
+}
+.assistant:not(.welcome) .quick-messages {
+  max-height: 15vh;
+  overflow: auto;
+  flex: none;
+}
+.quick-toggle[aria-expanded='true'] {
+  color: var(--brand);
+  background: var(--wash);
 }
 </style>

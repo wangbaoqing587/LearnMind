@@ -640,6 +640,9 @@ dialog {
   border-radius: var(--lm-radius-panel);
   box-shadow: var(--popup-shadow);
 }
+dialog.reader-jobs {
+  width: min(780px, 94vw);
+}
 dialog.wide {
   width: min(940px, 96vw);
 }
@@ -855,19 +858,45 @@ dialog > div:first-child {
   width: 34px;
   font-size: 18px;
 }
-.mark-trigger {
+.jobs-trigger,
+.tools-anchor {
   position: relative;
 }
-.mark-options {
-  right: 0;
-  min-width: 118px;
+.jobs-trigger sup {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 16px;
+  line-height: 16px;
+  border-radius: 10px;
+  background: var(--brand);
+  color: white;
+  font-size: 11px;
 }
-.reader-bar .mark-options button {
+.reader-extra {
+  right: 0;
+  width: 156px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  max-height: calc(100dvh - 64px);
+  overflow: auto;
+}
+.reader-bar .reader-extra button {
   width: 100%;
   justify-content: flex-start;
+  gap: 10px;
+  padding-inline: 12px;
 }
-.reader-bar .more-trigger {
-  display: none;
+.mark-trigger > button svg:last-child {
+  margin-left: auto;
+}
+.mark-trigger > button[aria-expanded='true'] svg:last-child {
+  transform: rotate(180deg);
+}
+.reader-bar .mark-options button {
+  padding-left: 40px;
+  font-size: 13px;
 }
 .selection-actions {
   position: fixed;
@@ -896,31 +925,6 @@ dialog > div:first-child {
   border-radius: 8px;
 }
 @media (max-width: 1050px) {
-  .reader-bar .more-trigger {
-    display: flex;
-  }
-  .reader-extra {
-    display: none;
-  }
-  .reader-extra.reader-panel {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    right: 0;
-    min-width: 130px;
-  }
-  .reader-extra .mark-options {
-    position: static;
-    box-shadow: none;
-    border: none;
-    background: #f7f8fc;
-  }
-  .mark-trigger > button {
-    width: 100%;
-  }
-  .reader-extra button {
-    justify-content: flex-start;
-  }
   .font-panel {
     left: auto;
     right: 0;

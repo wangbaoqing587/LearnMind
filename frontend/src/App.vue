@@ -89,7 +89,7 @@ function logout() {
     <main class="body"><component :is="view[s.page]" :key="s.page + s.focus" /></main>
     <Settings v-if="s.settingsSection" />
     <Practice v-if="s.practice" />
-    <Dialog v-if="s.jobs" title="生成任务" @close="s.jobs = ''">
+    <Dialog v-if="s.jobs" :class="{ 'reader-jobs': s.jobs === 'all' }" title="生成任务" @close="s.jobs = ''">
       <GenerationJobs :dialog-job="s.jobs" />
     </Dialog>
     <Preview v-if="s.preview" :key="s.preview.id + s.preview.line" />
